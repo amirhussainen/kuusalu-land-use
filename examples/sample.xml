@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Synthetic example only: one square polygon, no real cadastral data. -->
+<Root>
+  <DatasetData>
+    <DatasetName>gis.kuusalu.kataster_20251210</DatasetName>
+    <Value xsi:type="esri:PolygonN">
+      <Ring>
+        <Point><X>560000</X><Y>6590000</Y></Point>
+        <Point><X>561000</X><Y>6590000</Y></Point>
+        <Point><X>561000</X><Y>6591000</Y></Point>
+        <Point><X>560000</X><Y>6591000</Y></Point>
+        <Point><X>560000</X><Y>6590000</Y></Point>
+      </Ring>
+    </Value>
+  </DatasetData>
+</Root>

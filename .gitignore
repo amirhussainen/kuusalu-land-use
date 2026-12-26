@@ -1,0 +1,19 @@
+# Raw GIS exports (municipal/cadastral data — never commit)
+*.xml
+!examples/sample.xml
+xml_maakasutus.xml
+
+# Generated outputs
+land_use_map.html
+land_use_map.geojson
+land_use_map_static.png
+output.html
+map.html
+*.geojson
+
+# Python
+__pycache__/
+*.pyc
+
+# OS / editor
+.DS_Store

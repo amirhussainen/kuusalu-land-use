@@ -1,0 +1,3 @@
+# Only maakasutus_visualizer.py needs these; build_esri_map.py is stdlib-only.
+matplotlib
+pyproj
