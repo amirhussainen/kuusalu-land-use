@@ -178,6 +178,15 @@ def draw_static_map(parcels, output_path, max_parcels=4000):
 def build_geojson(parcels, output_path):
     features = []
     for parcel in parcels:
+        ring = [[lon, lat] for lat, lon in parcel["coords_wgs84"]]
+        if len(ring) < 3:
+            continue
+        # RFC 7946: a linear ring must be closed (first == last position)
+        # with at least four positions. ArcGIS rings are not always
+        # explicitly closed, so close them here instead of emitting
+        # invalid GeoJSON that strict readers reject.
+        if ring[0] != ring[-1]:
+            ring.append(list(ring[0]))
         features.append(
             {
                 "type": "Feature",
@@ -188,7 +197,7 @@ def build_geojson(parcels, output_path):
                 },
                 "geometry": {
                     "type": "Polygon",
-                    "coordinates": [[(lon, lat) for lat, lon in parcel["coords_wgs84"]]],
+                    "coordinates": [ring],
                 },
             }
         )
@@ -199,14 +208,36 @@ def build_geojson(parcels, output_path):
     return geojson
 
 
+def _json_for_script(value) -> str:
+    """Serialize JSON for embedding inside a <script> block.
+
+    Parcel properties come from the input XML, so a value containing
+    "</script>" must not be able to terminate the block and inject
+    markup into the generated page.
+    """
+    return (
+        json.dumps(value, ensure_ascii=False)
+        .replace("<", "\\u003c")
+        .replace(">", "\\u003e")
+        .replace("&", "\\u0026")
+    )
+
+
 def build_html(payload, output_path):
-    min_lon = min(coord[0] for feature in payload["features"] for coord in feature["geometry"]["coordinates"][0])
-    min_lat = min(coord[1] for feature in payload["features"] for coord in feature["geometry"]["coordinates"][0])
-    max_lon = max(coord[0] for feature in payload["features"] for coord in feature["geometry"]["coordinates"][0])
-    max_lat = max(coord[1] for feature in payload["features"] for coord in feature["geometry"]["coordinates"][0])
-    payload_json = json.dumps(payload, ensure_ascii=False)
-    colors_json = json.dumps(COLORS, ensure_ascii=False)
-    labels_json = json.dumps(LABELS, ensure_ascii=False)
+    coords = [
+        coord
+        for feature in payload.get("features", [])
+        for coord in feature["geometry"]["coordinates"][0]
+    ]
+    if not coords:
+        raise ValueError("No parcel geometry to map")
+    min_lon = min(coord[0] for coord in coords)
+    min_lat = min(coord[1] for coord in coords)
+    max_lon = max(coord[0] for coord in coords)
+    max_lat = max(coord[1] for coord in coords)
+    payload_json = _json_for_script(payload)
+    colors_json = _json_for_script(COLORS)
+    labels_json = _json_for_script(LABELS)
     html = f"""
 <!doctype html>
 <html lang="en">
@@ -246,11 +277,17 @@ def build_html(payload, output_path):
         }};
       }}
 
+      function escapeHtml(value) {{
+        return String(value ?? '').replace(/[&<>"']/g, ch => ({{
+          '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+        }}[ch]));
+      }}
+
       function onEachFeature(feature, layer) {{
         if (feature.properties) {{
           const props = feature.properties;
-          let html = `<strong>${{props.cadastre_id}}</strong><br/>${{labels[props.land_use] || props.land_use}}`;
-          if (props.id) html += `<br/>ID: ${{props.id}}`;
+          let html = `<strong>${{escapeHtml(props.cadastre_id)}}</strong><br/>${{escapeHtml(labels[props.land_use] || props.land_use)}}`;
+          if (props.id) html += `<br/>ID: ${{escapeHtml(props.id)}}`;
           layer.bindPopup(html);
         }}
       }}
@@ -259,7 +296,7 @@ def build_html(payload, output_path):
 
       const legend = document.getElementById('legend');
       legend.innerHTML = '<div class="title">Land use legend</div>' + Object.keys(colors).map(key => `
-        <div class="legend-row"><div class="legend-swatch" style="background:${{colors[key]}}"></div>${{labels[key] || key}}</div>
+        <div class="legend-row"><div class="legend-swatch" style="background:${{escapeHtml(colors[key])}}"></div>${{escapeHtml(labels[key] || key)}}</div>
       `).join('');
     </script>
   </body>
