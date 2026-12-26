@@ -88,7 +88,10 @@ def point_distance_to_segment(point: list[float], start: list[float], end: list[
     dx, dy = bx - ax, by - ay
     if dx == 0 and dy == 0:
         return math.hypot(px - ax, py - ay)
-    fraction = ((px - ax) * dx + (py - ay) * dy) / (dx * dx + dy * dy)
+    # Clamp to the segment: without this the distance is measured to the
+    # infinite line through start/end, so a point projecting beyond either
+    # endpoint looks close and simplify() can wrongly drop it.
+    fraction = max(0.0, min(1.0, ((px - ax) * dx + (py - ay) * dy) / (dx * dx + dy * dy)))
     return math.hypot(px - (ax + fraction * dx), py - (ay + fraction * dy))
 
 
