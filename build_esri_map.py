@@ -275,6 +275,22 @@ def build_preview_html(payload: dict[str, object]) -> str:
     return "\n".join(summary_items)
 
 
+def _json_for_script(value: object) -> str:
+    """Serialize JSON for embedding inside a <script> block.
+
+    Layer ids and labels come from the input XML, so a value containing
+    "</script>" must not be able to terminate the block and inject
+    markup into the generated page. The \\uXXXX escapes are valid JSON
+    string escapes, so the parsed data is unchanged.
+    """
+    return (
+        json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+        .replace("<", "\\u003c")
+        .replace(">", "\\u003e")
+        .replace("&", "\\u0026")
+    )
+
+
 def build_map(source: Path, template: Path, output: Path) -> None:
     handler = WorkspaceHandler()
     xml.sax.parse(str(source), handler)
@@ -294,7 +310,7 @@ def build_map(source: Path, template: Path, output: Path) -> None:
     placeholder = "/*__MAP_DATA__*/"
     if placeholder not in html:
         raise ValueError("The map-data placeholder is missing from the template.")
-    html = html.replace(placeholder, json.dumps(payload, ensure_ascii=False, separators=(",", ":")))
+    html = html.replace(placeholder, _json_for_script(payload))
     html = html.replace("</body>", f"{build_preview_html(payload)}\n</body>", 1)
     output.write_text(html, encoding="utf-8")
     total = sum(layer["count"] for layer in handler.layers)

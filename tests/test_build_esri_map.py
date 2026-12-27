@@ -1,13 +1,16 @@
 """Stdlib-only tests for build_esri_map (run: python3 -m unittest discover -s tests)."""
 
+import json
 import math
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from build_esri_map import (
+    build_map,
     build_preview_html,
     inverse_estonia_grid,
     point_distance_to_segment,
@@ -76,6 +79,32 @@ class BuildPreviewHtmlTests(unittest.TestCase):
         html = build_preview_html(payload)
         self.assertNotIn("<script>x</script>", html)
         self.assertIn("&lt;script&gt;", html)
+
+
+class BuildMapTests(unittest.TestCase):
+    def test_dataset_name_cannot_break_out_of_script_block(self):
+        # Layer ids come from the input XML; a crafted DatasetName must
+        # not terminate the <script> block holding the map data.
+        repo = Path(__file__).resolve().parents[1]
+        xml = (repo / "examples" / "sample.xml").read_text(encoding="utf-8")
+        xml = xml.replace(
+            "gis.kuusalu.kataster_20251210",
+            "x&lt;/script&gt;&lt;script&gt;alert(1)&lt;/script&gt;",
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / "in.xml"
+            output = Path(tmp) / "out.html"
+            source.write_text(xml, encoding="utf-8")
+            build_map(source, repo / "template.html", output)
+            html = output.read_text(encoding="utf-8")
+        self.assertNotIn("</script><script>alert(1)", html)
+        self.assertIn("\\u003c/script\\u003e", html)
+        # The escaped JSON still parses back to the original layer id.
+        payload = html.split("window.__MAP_DATA__ = ", 1)[1].split(";\n", 1)[0]
+        self.assertEqual(
+            json.loads(payload)["layers"][0]["id"],
+            "x</script><script>alert(1)</script>",
+        )
 
 
 if __name__ == "__main__":
