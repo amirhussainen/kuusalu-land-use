@@ -91,17 +91,28 @@ def parse_xml(filepath: str):
         if len(values) < 10 or geom is None:
             continue
 
-        points = re.findall(r"<Point[^>]*><X>([-.0-9]+)</X><Y>([-.0-9]+)</Y></Point>", geom)
-        if len(points) < 3:
-            points = re.findall(r"<X>([-.0-9]+)</X><Y>([-.0-9]+)</Y>", geom)
-        if len(points) < 3:
+        # A parcel can consist of several rings: disjoint parts, or an
+        # outer ring with holes. Keep the rings separate -- flattening
+        # every point into one ring joins the parts with spurious edges
+        # and produces a self-crossing polygon.
+        ring_blocks = re.findall(r"<Ring[^>]*>(.*?)</Ring>", geom, re.S)
+        if not ring_blocks:
+            ring_blocks = [geom]
+        rings_lest = []
+        for block in ring_blocks:
+            points = re.findall(
+                r"<Point[^>]*><X>([-.0-9]+)</X><Y>([-.0-9]+)</Y></Point>", block
+            )
+            if len(points) < 3:
+                points = re.findall(r"<X>([-.0-9]+)</X><Y>([-.0-9]+)</Y>", block)
+            if len(points) >= 3:
+                rings_lest.append([(float(x), float(y)) for x, y in points])
+        if not rings_lest:
             continue
 
-        coords_lest = [(float(x), float(y)) for x, y in points]
-        converted = [lest97_to_wgs84_precise(x, y) for x, y in coords_lest]
-
-        if len(converted) < 3:
-            continue
+        rings_wgs84 = [
+            [lest97_to_wgs84_precise(x, y) for x, y in ring] for ring in rings_lest
+        ]
 
         land_use = values[10] if len(values) > 10 else ""
         parcels.append({
@@ -109,8 +120,11 @@ def parse_xml(filepath: str):
             "cadastre_id": values[2] if len(values) > 2 else "",
             "land_use": land_use,
             "ownership": values[24] if len(values) > 24 else "",
-            "coords_lest": coords_lest,
-            "coords_wgs84": converted,
+            # First ring, kept for callers that only need one outline.
+            "coords_lest": rings_lest[0],
+            "coords_wgs84": rings_wgs84[0],
+            "rings_lest": rings_lest,
+            "rings_wgs84": rings_wgs84,
         })
 
     print(f"Parsed {len(parcels)} valid parcels")
@@ -136,16 +150,16 @@ def draw_static_map(parcels, output_path, max_parcels=4000):
     all_lons = []
 
     for parcel in parcels[:max_parcels]:
-        coords = [(lon, lat) for lat, lon in parcel["coords_wgs84"]]
-        if len(coords) < 3:
-            continue
-        patch = Polygon(coords, closed=True)
-        patches.append(patch)
         color = COLORS.get(parcel["land_use"], "#cccccc")
-        colors.append(color)
-        legend_seen[parcel["land_use"]] = color
-        all_lats.extend(lat for lat, _ in parcel["coords_wgs84"])
-        all_lons.extend(lon for _, lon in parcel["coords_wgs84"])
+        for ring in parcel.get("rings_wgs84") or [parcel["coords_wgs84"]]:
+            coords = [(lon, lat) for lat, lon in ring]
+            if len(coords) < 3:
+                continue
+            patches.append(Polygon(coords, closed=True))
+            colors.append(color)
+            legend_seen[parcel["land_use"]] = color
+            all_lats.extend(lat for lat, _ in ring)
+            all_lons.extend(lon for _, lon in ring)
 
     if not patches:
         raise RuntimeError("No parcels to plot")
@@ -175,18 +189,56 @@ def draw_static_map(parcels, output_path, max_parcels=4000):
     print(f"Saved static map to {output_path}")
 
 
+def _signed_area(ring):
+    """Shoelace signed area of a [lon, lat] ring (positive = CCW)."""
+    return sum(
+        x1 * y2 - x2 * y1
+        for (x1, y1), (x2, y2) in zip(ring, ring[1:] + ring[:1])
+    ) / 2.0
+
+
+def _parcel_geometry(parcel):
+    """GeoJSON geometry for one parcel, preserving every ring.
+
+    Esri orients outer rings clockwise and holes counter-clockwise, so
+    a clockwise ring starts a new polygon part and a counter-clockwise
+    ring is a hole in the part before it. A lone counter-clockwise
+    ring (some exports do not follow the convention) is treated as an
+    outer ring rather than dropped.
+    """
+    rings = []
+    for source in parcel.get("rings_wgs84") or [parcel["coords_wgs84"]]:
+        ring = [[lon, lat] for lat, lon in source]
+        if len(ring) < 3:
+            continue
+        # RFC 7946: a linear ring must be closed (first == last
+        # position) with at least four positions. ArcGIS rings are not
+        # always explicitly closed, so close them here instead of
+        # emitting invalid GeoJSON that strict readers reject.
+        if ring[0] != ring[-1]:
+            ring.append(list(ring[0]))
+        if len(ring) >= 4:
+            rings.append(ring)
+    if not rings:
+        return None
+
+    polygons = []
+    for ring in rings:
+        if _signed_area(ring) < 0 or not polygons:
+            polygons.append([ring])
+        else:
+            polygons[-1].append(ring)
+    if len(polygons) == 1:
+        return {"type": "Polygon", "coordinates": polygons[0]}
+    return {"type": "MultiPolygon", "coordinates": polygons}
+
+
 def build_geojson(parcels, output_path):
     features = []
     for parcel in parcels:
-        ring = [[lon, lat] for lat, lon in parcel["coords_wgs84"]]
-        if len(ring) < 3:
+        geometry = _parcel_geometry(parcel)
+        if geometry is None:
             continue
-        # RFC 7946: a linear ring must be closed (first == last position)
-        # with at least four positions. ArcGIS rings are not always
-        # explicitly closed, so close them here instead of emitting
-        # invalid GeoJSON that strict readers reject.
-        if ring[0] != ring[-1]:
-            ring.append(list(ring[0]))
         features.append(
             {
                 "type": "Feature",
@@ -195,10 +247,7 @@ def build_geojson(parcels, output_path):
                     "cadastre_id": parcel["cadastre_id"],
                     "land_use": parcel["land_use"],
                 },
-                "geometry": {
-                    "type": "Polygon",
-                    "coordinates": [ring],
-                },
+                "geometry": geometry,
             }
         )
 
@@ -224,10 +273,21 @@ def _json_for_script(value) -> str:
 
 
 def build_html(payload, output_path):
+    def iter_coords(geometry):
+        # Polygon coordinates nest one level less than MultiPolygon.
+        polygons = (
+            [geometry["coordinates"]]
+            if geometry["type"] == "Polygon"
+            else geometry["coordinates"]
+        )
+        for polygon in polygons:
+            for ring in polygon:
+                yield from ring
+
     coords = [
         coord
         for feature in payload.get("features", [])
-        for coord in feature["geometry"]["coordinates"][0]
+        for coord in iter_coords(feature["geometry"])
     ]
     if not coords:
         raise ValueError("No parcel geometry to map")
