@@ -294,6 +294,12 @@ def _json_for_script(value: object) -> str:
 def build_map(source: Path, template: Path, output: Path) -> None:
     handler = WorkspaceHandler()
     xml.sax.parse(str(source), handler)
+    if not handler.layers:
+        # Without this, bounds stay None: the output file was written and
+        # only then did formatting the bounds crash with a TypeError.
+        raise ValueError(
+            "No geometries found in the source XML; nothing to map."
+        )
     handler.layers.sort(key=lambda layer: layer["count"], reverse=True)
     payload = {
         "source_crs": "EPSG:3301",

@@ -82,6 +82,23 @@ class BuildPreviewHtmlTests(unittest.TestCase):
 
 
 class BuildMapTests(unittest.TestCase):
+    def test_xml_without_geometries_fails_before_writing_output(self):
+        # Regression: empty input used to write the HTML, then crash with
+        # a TypeError formatting the None bounds.
+        repo = Path(__file__).resolve().parents[1]
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / "in.xml"
+            output = Path(tmp) / "out.html"
+            source.write_text(
+                "<Workspace><DatasetData>"
+                "<DatasetName>gis.kuusalu.kataster_20251210</DatasetName>"
+                "</DatasetData></Workspace>",
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(ValueError, "No geometries"):
+                build_map(source, repo / "template.html", output)
+            self.assertFalse(output.exists())
+
     def test_dataset_name_cannot_break_out_of_script_block(self):
         # Layer ids come from the input XML; a crafted DatasetName must
         # not terminate the <script> block holding the map data.
