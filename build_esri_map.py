@@ -118,6 +118,11 @@ def simplify(points: list[list[float]], tolerance: float, closed: bool) -> list[
     result = reduce(0, len(input_points) - 1) + [input_points[-1]]
     if closed:
         result.append(result[0])
+        if len(result) < 4:
+            # A GeoJSON linear ring needs at least 4 positions; a small
+            # parcel can collapse below that at this tolerance, so keep
+            # the original ring instead of emitting a degenerate one.
+            return input_points + [input_points[0]]
     return result
 
 

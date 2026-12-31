@@ -62,6 +62,13 @@ class SimplifyTests(unittest.TestCase):
         self.assertEqual(result[0], result[-1])
         self.assertGreaterEqual(len(result), 4)
 
+    def test_small_closed_ring_is_not_collapsed_below_four_positions(self):
+        # Regression: at the 18 m tolerance used for map building, a
+        # 10x10 m parcel simplified to [[0,0],[0,10],[0,0]] — a
+        # degenerate ring that is not valid GeoJSON.
+        ring = [[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0], [0.0, 0.0]]
+        self.assertEqual(simplify(ring, tolerance=18, closed=True), ring)
+
 
 class InverseEstoniaGridTests(unittest.TestCase):
     def test_false_easting_northing_origin(self):
