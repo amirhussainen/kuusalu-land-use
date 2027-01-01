@@ -98,13 +98,22 @@ def parse_xml(filepath: str):
         ring_blocks = re.findall(r"<Ring[^>]*>(.*?)</Ring>", geom, re.S)
         if not ring_blocks:
             ring_blocks = [geom]
+        # Coordinates may be pretty-printed (whitespace/newlines between
+        # tags) or in scientific notation (e.g. 5.6E5); requiring the
+        # tags to be adjacent plain decimals silently dropped every
+        # parcel in such exports.
+        number = r"[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?"
         rings_lest = []
         for block in ring_blocks:
             points = re.findall(
-                r"<Point[^>]*><X>([-.0-9]+)</X><Y>([-.0-9]+)</Y></Point>", block
+                rf"<Point[^>]*>\s*<X>\s*({number})\s*</X>"
+                rf"\s*<Y>\s*({number})\s*</Y>\s*</Point>",
+                block,
             )
             if len(points) < 3:
-                points = re.findall(r"<X>([-.0-9]+)</X><Y>([-.0-9]+)</Y>", block)
+                points = re.findall(
+                    rf"<X>\s*({number})\s*</X>\s*<Y>\s*({number})\s*</Y>", block
+                )
             if len(points) >= 3:
                 rings_lest.append([(float(x), float(y)) for x, y in points])
         if not rings_lest:

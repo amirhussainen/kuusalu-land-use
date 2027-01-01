@@ -112,6 +112,35 @@ class ParseXmlTests(unittest.TestCase):
         self.assertEqual(len(parcels[0]["rings_wgs84"]), 2)
         self.assertEqual([len(r) for r in parcels[0]["rings_wgs84"]], [4, 4])
 
+    def test_pretty_printed_and_scientific_coordinates_are_parsed(self):
+        # Whitespace/newlines between tags and scientific-notation
+        # coordinates used to match nothing, dropping every parcel.
+        values = "".join(f"<Value>v{i}</Value>" for i in range(11))
+        points = [
+            ("5.6E5", "6590000"),
+            ("560000", "6.591E6"),
+            ("561000.0", "6591000"),
+            ("561000", "6590000"),
+        ]
+        ring = "<Ring>" + "".join(
+            f"<Point>\n  <X>{x}</X>\n  <Y>{y}</Y>\n</Point>" for x, y in points
+        ) + "</Ring>"
+        xml = (
+            f'<Root><Record id="1">{values}'
+            f'<Value xsi:type="esri:PolygonN">{ring}</Value>'
+            "</Record></Root>"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "in.xml"
+            path.write_text(xml, encoding="utf-8")
+            parcels = parse_xml(str(path))
+        self.assertEqual(len(parcels), 1)
+        self.assertEqual(
+            parcels[0]["rings_lest"],
+            [[(560000.0, 6590000.0), (560000.0, 6591000.0),
+              (561000.0, 6591000.0), (561000.0, 6590000.0)]],
+        )
+
 
 class BuildHtmlTests(unittest.TestCase):
     def test_xml_value_cannot_break_out_of_script_block(self):
